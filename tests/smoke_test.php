@@ -422,4 +422,19 @@ if (!is_file($root . '/tests/novocrm_import_test.php') || !is_file($root . '/tes
     exit(1);
 }
 
+// VPS (Coolify): extensões, bloqueio de pastas internas e instalação por variáveis de ambiente.
+$composer = json_decode((string) file_get_contents($root . '/composer.json'), true);
+$caddy = (string) file_get_contents($root . '/Caddyfile');
+if (!isset($composer['require']['ext-pdo_mysql']) || !str_contains($caddy, '/storage/*') || !str_contains($caddy, '*.sql')) {
+    fwrite(STDERR, "Configuração do Railpack incompleta (composer.json / Caddyfile).\n");
+    exit(1);
+}
+require $root . '/includes/config.php';
+putenv('DB_HOST=db.invalid');
+if (!app_env_mode() || app_config() !== [] || is_installed()) {
+    fwrite(STDERR, "Modo ambiente sem todas as variáveis deve ficar não instalado e sem configuração.\n");
+    exit(1);
+}
+putenv('DB_HOST');
+
 echo "Smoke test OK\n";

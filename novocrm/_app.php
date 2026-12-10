@@ -15,12 +15,19 @@ const NC_BASE = '/novocrm/';
 
 // O bootstrap da raiz redireciona para "install.php" com caminho relativo, o que
 // quebraria dentro de /novocrm. Antecipamos a checagem com caminho absoluto.
-$ncRoot = dirname(__DIR__);
-if (!is_file($ncRoot . '/storage/installed.lock') || !is_file($ncRoot . '/config/database.local.php')) {
+require_once __DIR__ . '/../includes/config.php';
+try {
+    $ncInstalled = is_installed();
+} catch (PDOException $e) {
+    error_log('CRM: banco indisponível: ' . $e->getMessage());
+    http_response_code(503);
+    exit('Banco de dados indisponível. Tente novamente em instantes.');
+}
+if (!$ncInstalled) {
     header('Location: /install.php');
     exit;
 }
-unset($ncRoot);
+unset($ncInstalled);
 
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/_lib.php';

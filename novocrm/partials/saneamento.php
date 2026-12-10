@@ -237,7 +237,8 @@ function nc_san_settings_section(PDO $pdo, bool $isAdmin, string $back = ''): vo
     $token = nc_san_token($pdo);
     $openai = integration_get($pdo, 'openai');
     $cnpja = integration_get($pdo, 'cnpja');
-    $api = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? 'seu-dominio') . nc_url('api/saneamento.php');
+    $https = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
+    $api = ($https ? 'https://' : 'http://'). ($_SERVER['HTTP_HOST'] ?? 'seu-dominio') . nc_url('api/saneamento.php');
     ?>
     <section class="nc-card" aria-labelledby="san-cfg">
         <h2 class="nc-card-title" id="san-cfg">Integrações do Saneamento</h2>

@@ -1,5 +1,6 @@
-name: Deploy Automático cPanel
+name: Validação na main
 
+# O deploy é feito pelo Coolify (VPS). O envio FTP para o cPanel foi desligado.
 on:
   push:
     branches:
@@ -8,7 +9,7 @@ on:
 
 jobs:
   php-quality:
-    name: Validar antes do deploy
+    name: Validar PHP e JavaScript
     runs-on: ubuntu-latest
     steps:
       - name: Obter código do repositório
@@ -25,35 +26,3 @@ jobs:
         run: node --check assets/js/app.js && node --check assets/js/auth.js && node --check assets/js/ui.js && node --check assets/js/ai-cmd.js && node --check novocrm/assets/js/novocrm.js && node --check novocrm/assets/js/theme-init.js
       - name: Executar testes automatizados
         run: php tests/smoke_test.php
-
-  web-deploy:
-    name: Atualizar site no cPanel
-    needs: php-quality
-    runs-on: ubuntu-latest
-    steps:
-      - name: Obter código do repositório
-        uses: actions/checkout@v4
-      - name: Enviar arquivos para o cPanel
-        uses: SamKirkland/FTP-Deploy-Action@v4.4.0
-        with:
-          server: ${{ secrets.FTP_HOST }}
-          username: ${{ secrets.FTP_USER }}
-          password: ${{ secrets.FTP_PASS }}
-          protocol: ftps
-          security: loose
-          port: 21
-          local-dir: ./
-          server-dir: ./
-          dangerous-clean-slate: false
-          log-level: verbose
-          exclude: |
-            **/.git*
-            **/.git*/**
-            **/.github/**
-            **/node_modules/**
-            **/tests/**
-            **/*.md
-            config/database.local.php
-            storage/installed.lock
-            storage/*.log
-            storage/branding/**

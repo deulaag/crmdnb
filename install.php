@@ -1,10 +1,23 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/includes/bootstrap.php';
-if(is_installed())redirect('login.php');
 
-$errors=[];$success=false;
-if($_SERVER['REQUEST_METHOD']==='POST'){
+$errors=[];$success=false;$envMode=app_env_mode();$blocked=false;
+try{
+    if(is_installed())redirect('login.php');
+}catch(PDOException $e){
+    error_log('CRM install: '.$e->getMessage());
+    $errors[]='Não foi possível conectar ao banco (código '.$e->getCode().'). Confira as variáveis DB_* no servidor.';
+    $blocked=true;
+}
+if($envMode&&app_env_missing()){
+    $errors[]='Cadastre no servidor as variáveis: '.implode(', ',app_env_missing()).'. Depois faça o redeploy.';
+    $blocked=true;
+}elseif($envMode&&strlen(app_config()['app_key'])<32){
+    $errors[]='A variável APP_KEY deve ter pelo menos 32 caracteres.';
+    $blocked=true;
+}
+if($_SERVER['REQUEST_METHOD']==='POST'&&!$blocked){
     verify_csrf();
     $host=trim((string)($_POST['db_host']??'localhost'));
     $port=(int)($_POST['db_port']??3306);
@@ -16,6 +29,12 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     $adminPass=(string)($_POST['admin_pass']??'');
     $adminPass2=(string)($_POST['admin_pass_confirm']??'');
 
+    if($envMode){
+        // Prova de que quem instala é o dono do servidor: a senha do banco que está nas variáveis.
+        ['db_host'=>$host,'db_port'=>$port,'db_name'=>$dbName,'db_user'=>$dbUser]=app_config();
+        if(!hash_equals(app_config()['db_pass'],$dbPass)){sleep(1);$errors[]='A senha do banco não confere com a cadastrada no servidor.';}
+        $dbPass=app_config()['db_pass'];
+    }
     if(!preg_match('/^[A-Za-z0-9_]+$/',$dbName))$errors[]='O nome do banco deve conter apenas letras, números e underline.';
     if($dbUser==='')$errors[]='Informe o usuário do banco.';
     if($adminName==='')$errors[]='Informe o nome do administrador.';
@@ -25,13 +44,31 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
 
     if(!$errors){
         try{
-            $server=new PDO(sprintf('mysql:host=%s;port=%d;charset=utf8mb4',$host,$port),$dbUser,$dbPass,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
-            try{$server->exec('CREATE DATABASE IF NOT EXISTS `'.str_replace('`','``',$dbName).'` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');}catch(Throwable $ignore){}
-            $pdo=new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4',$host,$port,$dbName),$dbUser,$dbPass,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+            if(!$envMode){
+                $server=new PDO(sprintf('mysql:host=%s;port=%d;charset=utf8mb4',$host,$port),$dbUser,$dbPass,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+                try{$server->exec('CREATE DATABASE IF NOT EXISTS `'.str_replace('`','``',$dbName).'` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');}catch(Throwable $ignore){}
+            }
+            $pdo=app_pdo(['db_host'=>$host,'db_port'=>$port,'db_name'=>$dbName,'db_user'=>$dbUser,'db_pass'=>$dbPass]);
 
             foreach(['schema_core.php','schema_crm.php','schema_activity.php'] as $schemaFile){
                 $schema=require __DIR__.'/config/'.$schemaFile;
                 foreach($schema as $sql)$pdo->exec($sql);
+            }
+
+            // Ajustes que o CRM faz sob demanda e que o NOVOCRM espera já prontos.
+            ensure_login_attempts_schema($pdo);
+            ensure_commission_policy_schema($pdo);
+            ensure_company_cnpja_schema($pdo);
+            ensure_opportunity_visit_schema($pdo);
+            ensure_opportunity_tracking_schema($pdo);
+            ensure_commercial_automation_schema($pdo);
+            ensure_rd_crm_schema($pdo);
+
+            define('NC_MIGRATIONS_LIB',true);
+            require_once __DIR__.'/novocrm/migrations/run.php';
+            $applied=nc_migration_applied($pdo);
+            foreach(nc_migration_files() as $file){
+                if(!isset($applied[basename($file)]))nc_migration_apply($pdo,$file);
             }
 
             $pdo->beginTransaction();
@@ -68,12 +105,14 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             }
             $pdo->commit();
 
-            $config=['db_host'=>$host,'db_port'=>$port,'db_name'=>$dbName,'db_user'=>$dbUser,'db_pass'=>$dbPass,'app_key'=>bin2hex(random_bytes(32))];
-            $configPath=__DIR__.'/config/database.local.php';
-            if(file_put_contents($configPath,"<?php\nreturn ".var_export($config,true).";\n",LOCK_EX)===false)throw new RuntimeException('Não foi possível gravar config/database.local.php.');
-            @chmod($configPath,0640);
-            if(!is_dir(__DIR__.'/storage'))mkdir(__DIR__.'/storage',0755,true);
-            file_put_contents(__DIR__.'/storage/installed.lock',date(DATE_ATOM),LOCK_EX);
+            if(!$envMode){
+                $config=['db_host'=>$host,'db_port'=>$port,'db_name'=>$dbName,'db_user'=>$dbUser,'db_pass'=>$dbPass,'app_key'=>bin2hex(random_bytes(32))];
+                $configPath=__DIR__.'/config/database.local.php';
+                if(file_put_contents($configPath,"<?php\nreturn ".var_export($config,true).";\n",LOCK_EX)===false)throw new RuntimeException('Não foi possível gravar config/database.local.php.');
+                @chmod($configPath,0640);
+                if(!is_dir(__DIR__.'/storage'))mkdir(__DIR__.'/storage',0755,true);
+                file_put_contents(__DIR__.'/storage/installed.lock',date(DATE_ATOM),LOCK_EX);
+            }
             $success=true;
         }catch(Throwable $e){
             if(isset($pdo)&&$pdo instanceof PDO&&$pdo->inTransaction())$pdo->rollBack();
@@ -105,11 +144,15 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
 </div>
 <?php if($success): ?>
 <a class="btn btn-primary btn-block" href="login.php">Entrar no CRM</a>
-<?php else: ?>
+<?php elseif(!$blocked): ?>
 <form method="post" class="form-grid install-grid" autocomplete="off"><?= csrf_field() ?><div class="form-section-title">Banco de dados</div>
+<?php if($envMode): ?>
+<label class="span-2"><span>Senha do banco (confirma que o servidor é seu)</span><input name="db_pass" type="password" required></label>
+<?php else: ?>
 <label><span>Servidor</span><input name="db_host" required value="<?= e($_POST['db_host']??'localhost') ?>"></label><label><span>Porta</span><input name="db_port" type="number" required value="<?= e($_POST['db_port']??'3306') ?>"></label><label><span>Nome do banco</span><input name="db_name" required value="<?= e($_POST['db_name']??'') ?>" placeholder="ex: crmdnb"></label><label><span>Usuário do banco</span><input name="db_user" required value="<?= e($_POST['db_user']??'') ?>"></label><label class="span-2"><span>Senha do banco</span><input name="db_pass" type="password"></label>
+<?php endif; ?>
 <div class="form-section-title">Administrador</div><label><span>Nome</span><input name="admin_name" required value="<?= e($_POST['admin_name']??'') ?>"></label><label><span>E-mail</span><input name="admin_email" type="email" required value="<?= e($_POST['admin_email']??'') ?>"></label><label><span>Senha</span><input name="admin_pass" type="password" minlength="10" required></label><label><span>Confirmar senha</span><input name="admin_pass_confirm" type="password" minlength="10" required></label>
-<div class="span-2 install-note">A configuração do banco é criada localmente em <code>config/database.local.php</code> e fica fora do Git.</div>
+<div class="span-2 install-note"><?php if($envMode): ?>A conexão com o banco vem das variáveis de ambiente do servidor.<?php else: ?>A configuração do banco é criada localmente em <code>config/database.local.php</code> e fica fora do Git.<?php endif; ?></div>
 <button class="btn btn-primary span-2" type="submit">Instalar CRM e criar administrador</button>
 </form>
 <?php endif; ?>
