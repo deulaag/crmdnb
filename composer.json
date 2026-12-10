@@ -1,0 +1,10 @@
+{
+    "name": "dnb/crm",
+    "description": "DNB CRM Comercial",
+    "type": "project",
+    "require": {
+        "php": "^8.2",
+        "ext-pdo_mysql": "*",
+        "ext-zip": "*"
+    }
+}

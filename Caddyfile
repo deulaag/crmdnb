@@ -1,0 +1,29 @@
+# Servidor web na VPS (Railpack/FrankenPHP). O Caddy não lê .htaccess: os bloqueios ficam aqui.
+{
+	admin off
+	persist_config off
+	auto_https off
+	log {
+		output stderr
+		format json
+	}
+	frankenphp
+}
+
+:{$PORT:80} {
+	root * /app
+	encode zstd br gzip
+
+	@privado {
+		path /config/* /includes/* /storage/* /tests/* /vendor/* */.*
+	}
+	@arquivos {
+		path *.sql *.md *.json *.csv *.xlsx *.py *.log *.lock /Caddyfile /php.ini
+	}
+
+	route {
+		respond @privado 404
+		respond @arquivos 404
+		php_server
+	}
+}

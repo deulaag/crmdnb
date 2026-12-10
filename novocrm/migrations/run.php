@@ -12,7 +12,10 @@ declare(strict_types=1);
  * - Registra cada arquivo aplicado em nc_migrations(name, applied_at).
  */
 
-require_once __DIR__ . '/../_layout.php';
+// O instalador (/install.php) inclui este arquivo só para usar as funções nc_migration_*.
+if (!defined('NC_MIGRATIONS_LIB')) {
+    require_once __DIR__ . '/../_layout.php';
+}
 
 /** Divide o conteúdo de um .sql em comandos, ignorando comentários "-- ...". */
 function nc_migration_statements(string $sql): array
@@ -215,6 +218,10 @@ function nc_migration_apply(PDO $pdo, string $file): array
 
     $pdo->prepare('INSERT IGNORE INTO nc_migrations (name) VALUES (?)')->execute([$name]);
     return $log;
+}
+
+if (defined('NC_MIGRATIONS_LIB')) {
+    return;
 }
 
 nc_boot();
