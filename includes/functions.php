@@ -9,6 +9,10 @@ function e(?string $value): string
 
 function redirect(string $path): never
 {
+    // Sempre a partir da raiz: um destino relativo em /pasta/pagina.php vira /pasta/login.php e entra em loop.
+    if (!preg_match('#^(/|https?://)#i', $path)) {
+        $path = '/' . $path;
+    }
     header('Location: ' . $path);
     exit;
 }

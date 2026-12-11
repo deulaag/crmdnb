@@ -1,163 +1,105 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__ . '/includes/layout.php';
 
-$user = require_auth();
+/**
+ * Clientes — duas visões do mesmo cadastro, sem ambiguidade (V3, seção 1):
+ *   Empresas (tabela companies) | Contatos (tabela contacts) | Importações (lotes, admin/gestor).
+ */
+require_once __DIR__ . '/_layout.php';
+require_once __DIR__ . '/_empresas.php';
+require_once __DIR__ . '/partials/clientes-empresas.php';
+require_once __DIR__ . '/partials/clientes-contatos.php';
+require_once __DIR__ . '/partials/clientes-importacoes.php';
+
+$user = nc_boot();
 $pdo = db();
+ensure_company_cnpja_schema($pdo);
 ensure_rd_crm_schema($pdo);
-$isAdmin = ($user['role'] ?? '') === 'admin';
+$isManager = nc_is_manager($user);
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    verify_csrf();
-    try {
-        if (!$isAdmin || ($_POST['action'] ?? '') !== 'rd_crm_sync') {
-            throw new RuntimeException('Ação não permitida.');
-        }
-        $result = rd_sync_all($pdo, (int)$user['id']);
-        audit($pdo, (int)$user['id'], 'sync', 'integration', null, ['provider' => array_keys($result['results'])]);
-        flash($result['status'] === 'success' ? 'success' : 'warning', 'RD Station sincronizada. ' . $result['message']);
-    } catch (Throwable $e) {
-        flash('danger', $e->getMessage());
-    }
-    redirect('clientes.php');
+$aba = (string)($_GET['aba'] ?? 'empresas');
+if (!in_array($aba, ['empresas', 'contatos', 'importacoes'], true)) {
+    $aba = 'empresas';
 }
 
-$q = trim((string)($_GET['q'] ?? ''));
-$companyFilter = max(0, (int)($_GET['empresa'] ?? 0));
-$perPage = 50;
-$page = max(1, (int)($_GET['p'] ?? 1));
-
-$where = [];
-$params = [];
-if ($q !== '') {
-    $where[] = '(c.name LIKE :q0 OR c.email LIKE :q1 OR c.phone LIKE :q2 OR c.job_title LIKE :q3 OR co.name LIKE :q4)';
-    foreach (range(0, 4) as $i) {
-        $params['q' . $i] = '%' . $q . '%';
-    }
-}
-if ($companyFilter > 0) {
-    $where[] = 'c.company_id = :company';
-    $params['company'] = $companyFilter;
-}
-$whereSql = $where ? 'WHERE ' . implode(' AND ', $where) : '';
-
-$countStmt = $pdo->prepare("SELECT COUNT(*) FROM contacts c LEFT JOIN companies co ON co.id = c.company_id $whereSql");
-$countStmt->execute($params);
-$total = (int)$countStmt->fetchColumn();
-$pages = max(1, (int)ceil($total / $perPage));
-$page = min($page, $pages);
-
-$stmt = $pdo->prepare(
-    "SELECT c.*, co.name company_name
-     FROM contacts c
-     LEFT JOIN companies co ON co.id = c.company_id
-     $whereSql
-     ORDER BY c.name
-     LIMIT $perPage OFFSET " . (($page - 1) * $perPage)
+// Totais para o cabeçalho e para o contador das abas (sem filtros de busca).
+$totals = $pdo->query(
+    "SELECT COUNT(*) total, COALESCE(SUM(CASE WHEN NULLIF(TRIM(cnpj), '') IS NOT NULL THEN 1 ELSE 0 END), 0) com_cnpj FROM companies"
+)->fetch();
+[$scopeSql, $scopeParams] = nc_contacts_scope_sql($pdo, $user);
+$q = $pdo->prepare(
+    'SELECT COUNT(*) total, COALESCE(SUM(CASE WHEN ct.company_id IS NULL THEN 1 ELSE 0 END), 0) sem_empresa
+     FROM contacts ct LEFT JOIN companies co ON co.id = ct.company_id' . ($scopeSql !== '' ? " WHERE $scopeSql" : '')
 );
-$stmt->execute($params);
-$rows = $stmt->fetchAll();
+$q->execute($scopeParams);
+$ct = $q->fetch();
+$totals = [
+    'empresas' => (int)$totals['total'],
+    'com_cnpj' => (int)$totals['com_cnpj'],
+    'contatos' => (int)$ct['total'],
+    'sem_empresa' => (int)$ct['sem_empresa'],
+];
 
-$companyName = '';
-if ($companyFilter > 0) {
-    $s = $pdo->prepare('SELECT name FROM companies WHERE id = ?');
-    $s->execute([$companyFilter]);
-    $companyName = (string)($s->fetchColumn() ?: '');
+if ($aba === 'importacoes' && !$isManager) {
+    http_response_code(403);
+    nc_header('Importações', 'clientes', ['Clientes', 'Importações']);
+    nc_empty('Acesso restrito', 'Somente administradores e gestores acessam as importações.', '<a class="nc-btn nc-btn-primary" href="' . e(nc_url('clientes.php')) . '">Voltar para Clientes</a>');
+    nc_footer();
+    exit;
 }
 
-function clientes_source_label(string $source): string
+nc_header('Clientes', 'clientes', ['Clientes', ['empresas' => 'Empresas', 'contatos' => 'Contatos', 'importacoes' => 'Importações'][$aba]]);
+
+if ($aba === 'empresas') {
+    nc_clientes_empresas_header($totals, $user);
+} elseif ($aba === 'contatos') {
+    nc_clientes_contatos_header($totals, $user);
+} else {
+    nc_page_header('Histórico dos lotes enviados', 'Importações', nc_clientes_import_button($user));
+}
+
+nc_clientes_tabs($aba, $totals, $isManager);
+
+if ($aba === 'empresas') {
+    nc_clientes_empresas($pdo, $user);
+} elseif ($aba === 'contatos') {
+    nc_clientes_contatos($pdo, $user);
+} else {
+    nc_clientes_importacoes($pdo, $user);
+}
+
+nc_footer();
+
+/** Abas do topo: Empresas | Contatos | Importações (só admin/gestor). */
+function nc_clientes_tabs(string $aba, array $totals, bool $isManager): void
 {
-    return match ($source) {
-        'rd_crm' => 'RD Station CRM',
-        'rd_marketing' => 'RD Marketing',
-        'cnpja' => 'CNPJá',
-        default => 'Manual',
-    };
+    $tabs = [
+        'empresas' => ['Empresas', $totals['empresas']],
+        'contatos' => ['Contatos', $totals['contatos']],
+    ];
+    if ($isManager) {
+        $tabs['importacoes'] = ['Importações', null];
+        if (is_file(__DIR__ . '/saneamento.php')) {
+            $tabs['saneamento'] = ['Saneamento', null];
+        }
+    }
+    ?>
+    <div class="nc-tabs" role="tablist" aria-label="Clientes">
+        <?php foreach ($tabs as $key => [$label, $count]): ?>
+            <a class="nc-tab<?= $aba === $key ? ' is-active' : '' ?>" role="tab" aria-selected="<?= $aba === $key ? 'true' : 'false' ?>"
+               href="<?= e(nc_url($key === 'saneamento' ? 'saneamento.php' : 'clientes.php' . ($key === 'empresas' ? '' : '?aba=' . $key))) ?>">
+                <?= e($label) ?><?php if ($count !== null): ?> <span class="nc-tab-count"><?= (int)$count ?></span><?php endif; ?>
+            </a>
+        <?php endforeach; ?>
+    </div>
+    <?php
 }
 
-function clientes_page_url(array $extra): string
+/** Botão secundário "Importar planilha" (só admin/gestor, e só quando a Central de Importação existir). */
+function nc_clientes_import_button(array $user, string $tipo = 'contatos'): string
 {
-    $query = array_filter(array_merge([
-        'q' => $_GET['q'] ?? null,
-        'empresa' => $_GET['empresa'] ?? null,
-    ], $extra), static fn($v) => $v !== null && $v !== '' && $v !== 0);
-    return 'clientes.php' . ($query ? '?' . http_build_query($query) : '');
+    if (!nc_is_manager($user) || !is_file(__DIR__ . '/importar.php')) {
+        return '';
+    }
+    return '<a class="nc-btn nc-btn-secondary" href="' . e(nc_url('importar.php?tipo=' . $tipo)) . '">Importar planilha</a>';
 }
-
-page_header('Clientes', 'clientes');
-?>
-
-<div class="page-actions">
-    <div>
-        <span class="eyebrow">CADASTRO</span>
-        <h2>Clientes</h2>
-        <p>Contatos importados da RD Station CRM, leads da RD Station Marketing e cadastros do CRM.</p>
-    </div>
-    <?php if ($isAdmin): ?>
-        <form method="post" data-no-draft>
-            <?= csrf_field() ?>
-            <input type="hidden" name="action" value="rd_crm_sync">
-            <button class="btn btn-secondary" type="submit">Sincronizar com RD Station</button>
-        </form>
-    <?php endif; ?>
-</div>
-
-<div class="card">
-    <div class="card-title">
-        <div>
-            <span class="tag">CLIENTES</span>
-            <h3>Registros (<?= $total ?>)<?= $companyName !== '' ? ' · ' . e($companyName) : '' ?></h3>
-        </div>
-        <form method="get" class="inline-form">
-            <?php if ($companyFilter > 0): ?><input type="hidden" name="empresa" value="<?= $companyFilter ?>"><?php endif; ?>
-            <label><span>Buscar</span><input type="search" name="q" value="<?= e($q) ?>" placeholder="nome, e-mail, telefone, empresa"></label>
-            <button class="btn btn-ghost" type="submit">Filtrar</button>
-            <?php if ($q !== '' || $companyFilter > 0): ?><a class="link-btn" href="clientes.php">Limpar</a><?php endif; ?>
-        </form>
-    </div>
-
-    <?php if (!$rows): ?>
-        <?php empty_state('Nenhum cliente', $q !== '' ? 'Nenhum cliente encontrado para a busca.' : 'Conecte a RD Station CRM ou Marketing em Configurações e sincronize para importar os clientes.'); ?>
-    <?php else: ?>
-        <div class="table-wrap">
-            <table>
-                <thead>
-                    <tr>
-                        <th>Nome</th>
-                        <th>Empresa</th>
-                        <th>Cargo</th>
-                        <th>E-mail</th>
-                        <th>Telefone</th>
-                        <th>Origem</th>
-                    </tr>
-                </thead>
-                <tbody>
-                <?php foreach ($rows as $row): ?>
-                    <tr>
-                        <td><strong><?= e($row['name']) ?></strong></td>
-                        <td>
-                            <?php if (!empty($row['company_id'])): ?>
-                                <a class="link-btn" href="empresas.php?id=<?= (int)$row['company_id'] ?>"><?= e($row['company_name']) ?></a>
-                            <?php else: ?>—<?php endif; ?>
-                        </td>
-                        <td><?= e($row['job_title'] ?: '—') ?></td>
-                        <td><?= $row['email'] ? '<a class="link-btn" href="mailto:' . e($row['email']) . '">' . e($row['email']) . '</a>' : '—' ?></td>
-                        <td><?= e($row['phone'] ?: '—') ?></td>
-                        <td><span class="status <?= str_starts_with((string)($row['source'] ?? ''), 'rd_') ? 'status-aberta' : 'status-ganha' ?>"><?= e(clientes_source_label((string)($row['source'] ?? 'manual'))) ?></span></td>
-                    </tr>
-                <?php endforeach; ?>
-                </tbody>
-            </table>
-        </div>
-
-        <?php if ($pages > 1): ?>
-            <div class="form-actions">
-                <?php if ($page > 1): ?><a class="btn btn-ghost" href="<?= e(clientes_page_url(['p' => $page - 1])) ?>">← Anterior</a><?php endif; ?>
-                <span>Página <?= $page ?> de <?= $pages ?></span>
-                <?php if ($page < $pages): ?><a class="btn btn-ghost" href="<?= e(clientes_page_url(['p' => $page + 1])) ?>">Próxima →</a><?php endif; ?>
-            </div>
-        <?php endif; ?>
-    <?php endif; ?>
-</div>
-
-<?php page_footer(); ?>

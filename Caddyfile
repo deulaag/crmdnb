@@ -15,13 +15,17 @@
 	encode zstd br gzip
 
 	@privado {
-		path /config/* /includes/* /storage/* /tests/* /vendor/* */.*
+		path /config/* /includes/* /storage/* /tests/* /vendor/* /partials/* /_*.php */.*
 	}
 	@arquivos {
 		path *.sql *.md *.json *.csv *.xlsx *.py *.log *.lock /Caddyfile /php.ini
 	}
 
+	# Endereços antigos da época em que a interface ficava em /novocrm (308 mantém o método).
+	@antigo path_regexp antigo ^/novocrm(?:/+([^/\\].*)?)?$
+
 	route {
+		redir @antigo /{re.antigo.1}?{query} 308
 		respond @privado 404
 		respond @arquivos 404
 		php_server
