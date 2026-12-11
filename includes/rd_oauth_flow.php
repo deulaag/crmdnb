@@ -6,7 +6,7 @@ declare(strict_types=1);
  * Espera $rdProvider definido pelo arquivo de callback que inclui este fluxo.
  */
 
-require_once __DIR__ . '/layout.php';
+require_once __DIR__ . '/auth.php';
 
 if (!isset($rdProvider) || !in_array($rdProvider, ['rd_crm', 'rd_marketing'], true)) {
     http_response_code(400);

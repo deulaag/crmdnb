@@ -65,7 +65,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'&&!$blocked){
             ensure_rd_crm_schema($pdo);
 
             define('NC_MIGRATIONS_LIB',true);
-            require_once __DIR__.'/novocrm/migrations/run.php';
+            require_once __DIR__.'/migrations/run.php';
             $applied=nc_migration_applied($pdo);
             foreach(nc_migration_files() as $file){
                 if(!isset($applied[basename($file)]))nc_migration_apply($pdo,$file);

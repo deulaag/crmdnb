@@ -208,5 +208,5 @@ function destroy_auth_session(): void
 function security_login_url(?string $redirectTo = null): string
 {
     $target = safe_internal_redirect($redirectTo, '');
-    return $target !== '' ? 'login.php?redirect_to=' . rawurlencode($target) : 'login.php';
+    return $target !== '' ? '/login.php?redirect_to=' . rawurlencode($target) : '/login.php';
 }

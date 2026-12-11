@@ -1,15 +1,74 @@
 <?php
 $root = dirname(__DIR__);
-$required = [
-    'install.php','login.php','painel.php','orcamentos.php','oportunidade.php','opportunity_reminders.php','pedidos.php','visitas.php','cronograma.php','cnpja_lookup.php','branding_asset.php',
-    'cadencia.php','comissoes.php','clientes.php','empresas.php','rd_crm_oauth.php','rd_marketing_oauth.php','includes/rd_oauth_flow.php','configuracoes.php','usuarios.php','includes/bootstrap.php','includes/auth.php',
-    'includes/layout.php','includes/security.php','session_refresh.php','assets/css/app.css','assets/js/app.js','assets/js/auth.js','assets/js/ui.js','assets/js/ai-cmd.js','assets/dnb-logo.png','config/database.example.php'
-];
 
-foreach ($required as $file) {
+function fail(string $message): never
+{
+    fwrite(STDERR, $message . "\n");
+    exit(1);
+}
+
+/** Concatena os arquivos (caminhos relativos à raiz). */
+function src(string ...$files): string
+{
+    global $root;
+    $out = '';
+    foreach ($files as $file) {
+        if (!is_file($root . '/' . $file)) {
+            fail("Arquivo obrigatório ausente: {$file}");
+        }
+        $out .= file_get_contents($root . '/' . $file);
+    }
+    return $out;
+}
+
+function must(string $label, string $haystack, array $needles): void
+{
+    foreach ($needles as $needle) {
+        if (!str_contains($haystack, $needle)) {
+            fail("{$label}: {$needle}");
+        }
+    }
+}
+
+function must_not(string $label, string $haystack, array $needles): void
+{
+    foreach ($needles as $needle) {
+        if (str_contains($haystack, $needle)) {
+            fail("{$label}: {$needle}");
+        }
+    }
+}
+
+foreach ([
+    // acesso, instalação e integrações
+    'index.php','install.php','login.php','logout.php','session_refresh.php','branding_asset.php','opportunity_reminders.php',
+    'rd_crm_oauth.php','rd_marketing_oauth.php','includes/rd_oauth_flow.php','includes/bootstrap.php','includes/auth.php','includes/security.php',
+    'assets/css/app.css','assets/js/auth.js','assets/js/ui.js','assets/dnb-logo.png','config/database.example.php',
+    // interface única na raiz
+    '_app.php','_layout.php','_lib.php','painel.php','oportunidades.php','oportunidade.php','pedidos.php','pedido.php','visitas.php','cadencia.php',
+    'clientes.php','cliente.php','equipe.php','catalogo.php','configuracoes.php','usuarios.php','importar.php','importar-documentos.php','saneamento.php',
+    '_importar_documentos.php','_configuracoes_acoes.php','_catalogo.php','partials/configuracoes.php','partials/catalogo.php',
+    'partials/oportunidade.php','partials/comissao.php','partials/icons.php','partials/kpi.php','partials/equipe.php',
+    'partials/clientes-empresas.php','partials/clientes-contatos.php','partials/clientes-importacoes.php','partials/contato.php',
+    'partials/empresa-picker.php','partials/empresa-mesclar.php','partials/importar.php',
+    'acoes/busca.php','acoes/cliente-salvar.php','acoes/cnpj-consulta.php','acoes/meta-salvar.php','acoes/pedido-salvar.php','acoes/pedido-faturar.php',
+    'acoes/visita-promover.php','acoes/agenda-status.php','acoes/agenda-reagendar.php','acoes/oportunidade-etapa.php','acoes/oportunidade-acao.php',
+    'acoes/oportunidade-salvar.php','acoes/equipe-fechar.php','acoes/equipe-pagar.php','acoes/equipe-csv.php','acoes/representante-form.php',
+    'acoes/representante-salvar.php','acoes/empresa-busca.php','acoes/contato-form.php','acoes/contato-salvar.php','acoes/contato-vincular-form.php',
+    'acoes/contato-vincular.php','acoes/empresa-mesclar-form.php','acoes/empresa-mesclar.php','acoes/produto-form.php','acoes/produto-salvar.php',
+    'acoes/produto-busca.php','acoes/estoque-ajuste.php',
+    '_empresas.php','_empresas_merge.php','_import.php','_import_match.php','_import_run.php',
+    'acoes/importar-enviar.php','acoes/importar-mapear.php','acoes/importar-processar.php','acoes/importar-revisar-form.php',
+    'acoes/importar-resolver.php','acoes/importar-acao.php','acoes/importar-csv.php','acoes/importar-cnpja.php',
+    'assets/css/novocrm.css','assets/js/novocrm.js','assets/js/theme-init.js','assets/vendor/htmx.min.js','assets/vendor/Sortable.min.js',
+    // migrações
+    'migrations/run.php','migrations/001_opportunity_position.sql','migrations/002_company_portfolio_status.sql','migrations/003_order_items.sql',
+    'migrations/004_sales_targets.sql','migrations/004_user_monthly_target.sql','migrations/004b_migrate_monthly_target.sql','migrations/005_catalog.sql',
+    'migrations/006_commission_closings.sql','migrations/007_stage_probability.sql','migrations/008_import_tracking_columns.sql',
+    'migrations/009_import_tables.sql','migrations/010_import_extra_columns.sql',
+] as $file) {
     if (!is_file($root . '/' . $file)) {
-        fwrite(STDERR, "Arquivo obrigatório ausente: {$file}\n");
-        exit(1);
+        fail("Arquivo obrigatório ausente: {$file}");
     }
 }
 
@@ -55,79 +114,56 @@ if (preg_match("/['\"]domain['\"]\s*=>/i", $bootstrap)) {
     exit(1);
 }
 
-$confirmSearch = file_get_contents($root . '/visitas.php') . file_get_contents($root . '/orcamentos.php');
-if (str_contains($confirmSearch, 'confirm(')) {
-    fwrite(STDERR, "Confirmações nativas encontradas; use modal da UI.\n");
-    exit(1);
+// Interface única: nada pode voltar a depender do endereço /novocrm nem das telas antigas.
+$pages = '';
+foreach ([...glob($root . '/*.php'), ...glob($root . '/acoes/*.php'), ...glob($root . '/partials/*.php'), $root . '/assets/js/novocrm.js'] as $file) {
+    $pages .= file_get_contents($file);
+}
+must_not('Referência a caminho antigo', $pages, ["'/novocrm", '"/novocrm', "includes/layout.php", "cnpja_lookup.php'", 'assets/js/app.js', 'confirm("', "window.confirm("]);
+
+$app = src('_app.php');
+must('Trava de segurança ausente', $app, ["const NC_BASE = '/';", '/includes/auth.php', 'function nc_require_post', 'verify_csrf()', "'leitura'"]);
+must('Redirecionamento de /novocrm ausente', src('Caddyfile'), ['redir @antigo', '/partials/*', '/_*.php']);
+foreach (['orcamentos.php' => 'oportunidades.php', 'cronograma.php' => 'visitas.php', 'empresas.php' => 'clientes.php', 'comissoes.php' => 'equipe.php'] as $old => $new) {
+    must("{$old} deve redirecionar (301)", src($old), [$new, '301']);
 }
 
-$layout = file_get_contents($root . '/includes/layout.php');
-foreach (['data-notification-modal','data-confirm-modal','assets/js/ui.js'] as $needle) {
-    if (!str_contains($layout, $needle)) {
-        fwrite(STDERR, "Layout sem padrão global de modal: {$needle}\n");
-        exit(1);
+// Escopo do comercial: cada ação sobre registro de vendedor confere o dono.
+must('Funções de escopo ausentes', src('_lib.php'), ['function nc_own_id', 'function nc_owns', 'function nc_assert_own']);
+foreach (['oportunidade-acao','oportunidade-etapa','oportunidade-form','oportunidade-salvar','pedido-faturar','pedido-item','pedido-salvar',
+          'visita-promover','visita-acao','agenda-status','agenda-reagendar','agenda-reagendar-form'] as $action) {
+    if (!preg_match('/nc_(assert_own|owns|own_id)\(/', src("acoes/{$action}.php"))) {
+        fail("acoes/{$action}.php sem checagem de dono do registro.");
     }
 }
 
-$functions = file_get_contents($root . '/includes/functions.php');
-foreach (['branding_settings','branding_logo_path','branding_logo_url','branding_save_logo_upload'] as $needle) {
-    if (!str_contains($functions, 'function ' . $needle)) {
-        fwrite(STDERR, "Função de branding ausente: {$needle}\n");
-        exit(1);
-    }
-}
+// Importações de documentos (vieram das telas antigas).
+$docs = src('_importar_documentos.php');
+must('Importação ausente', $docs, ['function nc_doc_import_cotador', 'function nc_doc_import_erp', 'function nc_doc_sync_salesforce',
+    'function nc_doc_extract_visits', 'function nc_doc_import_visits_json', 'schedule_visit_commercial_automation']);
+$docsPage = src('importar-documentos.php');
+must('Tela de importação incompleta', $docsPage, ['nc_require_post()', 'nc_is_manager(', 'cotador', 'salesforce', 'enctype="multipart/form-data"']);
+must('Triagem e funis ausentes', src('oportunidades.php', 'partials/oportunidade.php'), ['nc_opp_lead_triage', 'nc_opp_funnel_summary']);
+must('Acompanhamento da oportunidade incompleto', src('oportunidade.php', 'partials/oportunidade.php', 'acoes/oportunidade-acao.php'),
+    ['opportunity_notes', 'quote_completed_at', 'Motivo da perda']);
+must_not('Campo manual de comissão DNB não pode existir', src('pedidos.php', 'pedido.php', 'partials/pedido.php', 'oportunidades.php', 'partials/oportunidade.php'),
+    ['name="dnb_commission"', 'name="dnb_commission_estimated"']);
 
-$configPage = file_get_contents($root . '/configuracoes.php');
-foreach (['name="portal_logo"','name="pdf_logo"','enctype="multipart/form-data"'] as $needle) {
-    if (!str_contains($configPage, $needle)) {
-        fwrite(STDERR, "Configuração de logo ausente: {$needle}\n");
-        exit(1);
-    }
-}
+// Configurações (somente admin grava) e usuários.
+$config = src('configuracoes.php', '_configuracoes_acoes.php', 'partials/configuracoes.php');
+must('Configurações incompletas', $config, ['nc_require_post()', 'nc_is_admin(', 'portal_logo', 'pdf_logo', 'multipart/form-data',
+    'rd_sync', 'rd_callback_url', 'action=connect', 'run_quote_reminders', 'run_commercial_reminders', '$defaults[\'templates\']']);
+must('Modelos de e-mail ausentes', src('includes/functions.php'),
+    ['followup_relacionamento', 'followup_oportunidade', 'followup_tecnico', 'visita_relacionamento', 'visita_oportunidade', 'visita_tecnica']);
+must('Usuários sem trava', src('usuarios.php'), ['nc_require_post()', 'nc_is_admin(', 'password_hash']);
 
-$quotes = file_get_contents($root . '/orcamentos.php');
-foreach ([
-    'Triagem de leads das visitas',
-    'FUNIS DE VENDA · OPORTUNIDADES ABERTAS',
-    'IMPORTAR DO COTADOR DNB (JSON)',
-    'IMPORTAR ORÇAMENTO DO ERP (PDF)',
-    'SINCRONIZAR RELATÓRIO SEMANAL SALESFORCE (AGENCIADOS IR)'
-] as $needle) {
-    if (!str_contains($quotes, $needle)) {
-        fwrite(STDERR, "Modelo de Orçamentos incompleto: {$needle}\n");
-        exit(1);
-    }
+// Catálogo & Estoque: só admin/gestor grava; faturamento não baixa saldo.
+must('Catálogo incompleto', src('_catalogo.php'), ['const NC_STOCK_AUTO_DEBIT = false;', 'function nc_stock_move', 'FOR UPDATE', 'function nc_catalog_preview']);
+foreach (['produto-form', 'produto-salvar', 'estoque-ajuste'] as $action) {
+    must("acoes/{$action}.php sem permissão", src("acoes/{$action}.php"), ['nc_catalog_can_manage(']);
 }
-
-if (str_contains($quotes, 'name="dnb_commission_estimated"')) {
-    fwrite(STDERR, "Campo manual de comissão estimada não pode existir em Orçamentos.\n");
-    exit(1);
-}
-
-$orders = file_get_contents($root . '/pedidos.php');
-if (str_contains($orders, 'name="dnb_commission"')) {
-    fwrite(STDERR, "Campo manual de comissão DNB não pode existir em Pedidos.\n");
-    exit(1);
-}
-
-$configPage = file_get_contents($root . '/configuracoes.php');
-if (!str_contains($configPage, 'Políticas por pessoa (parâmetros editáveis)')) {
-    fwrite(STDERR, "Políticas por pessoa ausentes da página de Configurações.\n");
-    exit(1);
-}
-
-$opportunityPage = file_get_contents($root . '/oportunidade.php');
-foreach ([
-    'Realizar orçamento',
-    'Anotações do andamento do cliente',
-    'Motivo da perda',
-    'opportunity_notes',
-    'quote_completed_at'
-] as $needle) {
-    if (!str_contains($opportunityPage, $needle)) {
-        fwrite(STDERR, "Acompanhamento da oportunidade incompleto: {$needle}\n");
-        exit(1);
-    }
+foreach (['produto-salvar', 'estoque-ajuste'] as $action) {
+    must("acoes/{$action}.php sem POST + CSRF", src("acoes/{$action}.php"), ['nc_require_post()']);
 }
 
 $functions = file_get_contents($root . '/includes/functions.php');
@@ -146,78 +182,10 @@ foreach ([
     }
 }
 
-$configPage = file_get_contents($root . '/configuracoes.php');
-foreach ([
-    'Resend · E-mail',
-    'Lembretes de orçamento originado de visita',
-    'Follow-up em 3 dias · próxima visita em 60 dias',
-    'followup_relacionamento',
-    'followup_oportunidade',
-    'followup_tecnico',
-    'visita_relacionamento',
-    'visita_oportunidade',
-    'visita_tecnica'
-] as $needle) {
-    if (!str_contains($configPage, $needle)) {
-        fwrite(STDERR, "Configuração de lembretes ausente: {$needle}\n");
-        exit(1);
-    }
-}
-
-if (!str_contains($quotes, 'ChatGPT / OpenAI') || !str_contains($quotes, 'Sincronizar relatório com IA')) {
-    fwrite(STDERR, "Agente OpenAI não está visível nos importadores de Orçamentos.\n");
-    exit(1);
-}
-
-$visits = file_get_contents($root . '/visitas.php');
-foreach (['schedule_visit_commercial_automation','follow-up em 3 dias','próxima visita em 60 dias'] as $needle) {
-    if (!str_contains($visits, $needle)) {
-        fwrite(STDERR, "Automação pós-visita ausente: {$needle}\n");
-        exit(1);
-    }
-}
-
-$schedule = file_get_contents($root . '/cronograma.php');
-foreach (['Follow-ups programados','Próximas visitas','event_type','reminder_sent_at'] as $needle) {
-    if (!str_contains($schedule, $needle)) {
-        fwrite(STDERR, "Cronograma automático incompleto: {$needle}\n");
-        exit(1);
-    }
-}
-
 $job = file_get_contents($root . '/opportunity_reminders.php');
 if (!str_contains($job, 'process_commercial_agenda_reminders')) {
     fwrite(STDERR, "Job diário não processa os lembretes do cronograma.\n");
     exit(1);
-}
-
-$visits = file_get_contents($root . '/visitas.php');
-foreach ([
-    'data-ai-cmd-context="visitas"',
-    'Retorno / nova visita sugerida',
-    'Data sugerida para retorno',
-    'required'
-] as $needle) {
-    if (!str_contains($visits, $needle)) {
-        fwrite(STDERR, "Extração de Visitas sem CMD/campos obrigatórios: {$needle}\n");
-        exit(1);
-    }
-}
-
-$quotes = file_get_contents($root . '/orcamentos.php');
-foreach (['data-ai-cmd-context="orcamento-erp"','data-ai-cmd-context="salesforce"'] as $needle) {
-    if (!str_contains($quotes, $needle)) {
-        fwrite(STDERR, "Extração de Orçamentos sem CMD: {$needle}\n");
-        exit(1);
-    }
-}
-
-$layout = file_get_contents($root . '/includes/layout.php');
-foreach (['data-ai-cmd-modal','assets/js/ai-cmd.js'] as $needle) {
-    if (!str_contains($layout, $needle)) {
-        fwrite(STDERR, "Modal CMD global ausente: {$needle}\n");
-        exit(1);
-    }
 }
 
 $functions = file_get_contents($root . '/includes/functions.php');
@@ -253,152 +221,54 @@ foreach (['function rd_crm_sync','function rd_marketing_sync','accounts.rdstatio
     }
 }
 
-$configPage = file_get_contents($root . '/configuracoes.php');
-foreach (["in_array(\$key, ['rd_crm','rd_marketing'], true)",'rd_callback_url($key)','?action=connect','rd_sync'] as $needle) {
-    if (!str_contains($configPage, $needle)) {
-        fwrite(STDERR, "Configuração RD Station CRM sem: {$needle}\n");
-        exit(1);
-    }
-}
+// Endereço inexistente não pode virar loop de redirecionamento.
+must('index.php sem 404 para endereço inexistente', src('index.php'), ['http_response_code(404)']);
+must('redirect() sem destino a partir da raiz', src('includes/functions.php'), ['$path = \'/\' . $path;']);
 
-$layout = file_get_contents($root . '/includes/layout.php');
-$posVisitas = strpos($layout, "'visitas' =>");
-$posClientes = strpos($layout, "'clientes' =>");
-$posEmpresas = strpos($layout, "'empresas' =>");
-if ($posVisitas === false || $posClientes === false || $posEmpresas === false || !($posVisitas < $posClientes && $posClientes < $posEmpresas)) {
-    fwrite(STDERR, "Menu deve ter Clientes e Empresas logo após Visitas.\n");
-    exit(1);
-}
-
-// --- NOVOCRM (/novocrm): estrutura e travas obrigatórias ---
-foreach ([
-    'novocrm/_app.php','novocrm/_layout.php','novocrm/login.php','novocrm/index.php','novocrm/painel.php',
-    'novocrm/acoes/busca.php','novocrm/migrations/run.php','novocrm/_lib.php','novocrm/clientes.php','novocrm/cliente.php','novocrm/acoes/cliente-salvar.php','novocrm/acoes/cnpj-consulta.php','novocrm/migrations/002_company_portfolio_status.sql','novocrm/migrations/001_opportunity_position.sql','novocrm/migrations/003_order_items.sql','novocrm/migrations/004_user_monthly_target.sql','novocrm/comissoes.php','novocrm/configuracoes.php','novocrm/partials/comissao.php','novocrm/acoes/meta-salvar.php','novocrm/pedidos.php','novocrm/pedido.php','novocrm/visitas.php','novocrm/acoes/pedido-salvar.php','novocrm/acoes/pedido-faturar.php','novocrm/acoes/visita-promover.php','novocrm/acoes/agenda-status.php','novocrm/oportunidades.php','novocrm/oportunidade.php','novocrm/partials/oportunidade.php','novocrm/acoes/oportunidade-etapa.php','novocrm/acoes/oportunidade-acao.php','novocrm/acoes/oportunidade-salvar.php','novocrm/assets/css/novocrm.css',
-    'novocrm/assets/js/novocrm.js','novocrm/assets/js/theme-init.js',
-    'novocrm/assets/vendor/htmx.min.js','novocrm/assets/vendor/Sortable.min.js',
-    // V2: Equipe & Comissões, Cadência, metas, fechamento de comissões, probabilidade de etapa
-    'novocrm/equipe.php','novocrm/cadencia.php','novocrm/partials/icons.php','novocrm/partials/kpi.php','novocrm/partials/equipe.php',
-    'novocrm/migrations/004_sales_targets.sql','novocrm/migrations/004b_migrate_monthly_target.sql',
-    'novocrm/migrations/006_commission_closings.sql','novocrm/migrations/007_stage_probability.sql',
-    'novocrm/acoes/equipe-fechar.php','novocrm/acoes/equipe-pagar.php','novocrm/acoes/equipe-csv.php',
-    'novocrm/acoes/representante-form.php','novocrm/acoes/representante-salvar.php','novocrm/acoes/agenda-reagendar.php',
-    // V3: Clientes (Empresas, Contatos, Importações), mesclagem e migração de rastreio de importação
-    'novocrm/_empresas.php','novocrm/_empresas_merge.php','novocrm/partials/clientes-empresas.php','novocrm/partials/clientes-contatos.php',
-    'novocrm/partials/clientes-importacoes.php','novocrm/partials/contato.php','novocrm/partials/empresa-picker.php','novocrm/partials/empresa-mesclar.php',
-    'novocrm/acoes/empresa-busca.php','novocrm/acoes/contato-form.php','novocrm/acoes/contato-salvar.php',
-    'novocrm/acoes/contato-vincular-form.php','novocrm/acoes/contato-vincular.php',
-    'novocrm/acoes/empresa-mesclar-form.php','novocrm/acoes/empresa-mesclar.php',
-    'novocrm/migrations/008_import_tracking_columns.sql',
-    'novocrm/migrations/009_import_tables.sql','novocrm/migrations/010_import_extra_columns.sql','novocrm/importar.php','novocrm/_import.php','novocrm/_import_match.php','novocrm/_import_run.php','novocrm/partials/importar.php',
-    'novocrm/acoes/importar-enviar.php','novocrm/acoes/importar-mapear.php','novocrm/acoes/importar-processar.php','novocrm/acoes/importar-revisar-form.php',
-    'novocrm/acoes/importar-resolver.php','novocrm/acoes/importar-acao.php','novocrm/acoes/importar-csv.php','novocrm/acoes/importar-cnpja.php',
-] as $file) {
-    if (!is_file($root . '/' . $file)) {
-        fwrite(STDERR, "Arquivo do NOVOCRM ausente: {$file}\n");
-        exit(1);
-    }
-}
-
-$ncApp = file_get_contents($root . '/novocrm/_app.php');
-foreach (['const NC_PUBLIC = false;', '../includes/auth.php', 'function nc_require_post', 'verify_csrf()'] as $needle) {
-    if (!str_contains($ncApp, $needle)) {
-        fwrite(STDERR, "NOVOCRM sem requisito de segurança: {$needle}\n");
-        exit(1);
-    }
-}
-
-$ncLogin = file_get_contents($root . '/novocrm/login.php');
-if (!str_contains($ncLogin, '/login.php?redirect_to=') || str_contains($ncLogin, 'password_verify')) {
-    fwrite(STDERR, "novocrm/login.php deve apenas redirecionar para o login da raiz.\n");
-    exit(1);
-}
-
-$ncJs = file_get_contents($root . '/novocrm/assets/js/novocrm.js');
-foreach (['htmx:configRequest', "'csrf_token'", 'htmx:responseError', '419'] as $needle) {
-    if (!str_contains($ncJs, $needle)) {
-        fwrite(STDERR, "NOVOCRM JS sem tratamento de CSRF/419: {$needle}\n");
-        exit(1);
-    }
-}
-
-$ncAll = '';
-$ncIt = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/novocrm', FilesystemIterator::SKIP_DOTS));
-foreach ($ncIt as $f) {
-    if ($f->isFile() && preg_match('/\.(php|js|css)$/', $f->getFilename()) && !str_contains($f->getPathname(), 'vendor')) {
-        $ncAll .= file_get_contents($f->getPathname());
-    }
-}
-foreach (['process_quote_reminders(', 'process_commercial_agenda_reminders('] as $forbidden) {
-    if (str_contains($ncAll, $forbidden)) {
-        fwrite(STDERR, "NOVOCRM não pode chamar automaticamente: {$forbidden}\n");
-        exit(1);
-    }
-}
-
-// V2: menu 100% nativo (sem selo "versão clássica" e sem itens apontando para a raiz) e comissoes.php redirecionando.
-$ncMenuSrc = file_get_contents($root . '/novocrm/_app.php') . file_get_contents($root . '/novocrm/_layout.php');
-foreach (['versão clássica', 'CRM clássico', "'native'"] as $forbidden) {
-    if (str_contains($ncMenuSrc, $forbidden)) {
-        fwrite(STDERR, "NOVOCRM: a sidebar não pode exibir/usar: {$forbidden}\n");
-        exit(1);
-    }
-}
-if (!preg_match("/function nc_menu\\(\\): array\\s*\\{(.*?)\\n\\}/s", $ncMenuSrc, $ncMenuBody) || preg_match("/'href'\\s*=>\\s*'\\//", $ncMenuBody[1])) {
-    fwrite(STDERR, "NOVOCRM: nenhum item da sidebar pode apontar para a raiz.\n");
-    exit(1);
-}
-$ncComissoes = file_get_contents($root . '/novocrm/comissoes.php');
-if (!str_contains($ncComissoes, 'equipe.php') || !str_contains($ncComissoes, '301')) {
-    fwrite(STDERR, "novocrm/comissoes.php deve redirecionar (301) para equipe.php.\n");
-    exit(1);
-}
-$ncCadencia = file_get_contents($root . '/novocrm/cadencia.php');
-if (str_contains($ncCadencia, "/cadencia.php'") && str_contains($ncCadencia, 'Location:')) {
-    fwrite(STDERR, "novocrm/cadencia.php é nativa e não pode redirecionar para a raiz.\n");
-    exit(1);
-}
+$ncJs = src('assets/js/novocrm.js');
+must('JS sem tratamento de CSRF/419', $ncJs, ['htmx:configRequest', "'csrf_token'", 'htmx:responseError', '419']);
 
 // V3: endpoints que gravam exigem POST + CSRF; mesclar é só admin; vincular em lote é admin/gestor.
 foreach (['contato-salvar','contato-vincular','empresa-mesclar'] as $ncAction) {
-    $src = file_get_contents($root . '/novocrm/acoes/' . $ncAction . '.php');
+    $src = file_get_contents($root . '/acoes/' . $ncAction . '.php');
     if (!str_contains($src, 'nc_require_post()')) {
-        fwrite(STDERR, "novocrm/acoes/{$ncAction}.php deve chamar nc_require_post() (POST + CSRF).\n");
+        fwrite(STDERR, "acoes/{$ncAction}.php deve chamar nc_require_post() (POST + CSRF).\n");
         exit(1);
     }
 }
 foreach (['empresa-mesclar' => 'nc_is_admin(', 'empresa-mesclar-form' => 'nc_is_admin(', 'contato-vincular' => 'nc_is_manager(', 'contato-vincular-form' => 'nc_is_manager('] as $ncAction => $guard) {
-    if (!str_contains(file_get_contents($root . '/novocrm/acoes/' . $ncAction . '.php'), $guard)) {
-        fwrite(STDERR, "novocrm/acoes/{$ncAction}.php sem checagem de permissão ({$guard}).\n");
+    if (!str_contains(file_get_contents($root . '/acoes/' . $ncAction . '.php'), $guard)) {
+        fwrite(STDERR, "acoes/{$ncAction}.php sem checagem de permissão ({$guard}).\n");
         exit(1);
     }
 }
-$ncRun = file_get_contents($root . '/novocrm/migrations/run.php');
-if (!str_contains($ncRun, 'create_index') || preg_match('/UNIQUE\s+INDEX/i', file_get_contents($root . '/novocrm/migrations/008_import_tracking_columns.sql'))) {
-    fwrite(STDERR, "NOVOCRM: a 008 só pode criar índices comuns (não únicos) pelo run.php.\n");
+$ncRun = file_get_contents($root . '/migrations/run.php');
+if (!str_contains($ncRun, 'create_index') || preg_match('/UNIQUE\s+INDEX/i', file_get_contents($root . '/migrations/008_import_tracking_columns.sql'))) {
+    fwrite(STDERR, "a 008 só pode criar índices comuns (não únicos) pelo run.php.\n");
     exit(1);
 }
 
 // V3 (Central de Importação): só admin/gestor, POST + CSRF nas ações que gravam e nenhuma chamada externa durante a importação.
 foreach (['importar-enviar','importar-mapear','importar-processar','importar-resolver','importar-acao','importar-cnpja'] as $ncAction) {
-    $src = file_get_contents($root . '/novocrm/acoes/' . $ncAction . '.php');
+    $src = file_get_contents($root . '/acoes/' . $ncAction . '.php');
     if (!str_contains($src, 'nc_require_post()') || !str_contains($src, 'nc_is_manager(')) {
-        fwrite(STDERR, "novocrm/acoes/{$ncAction}.php deve exigir nc_require_post() e nc_is_manager().\n");
+        fwrite(STDERR, "acoes/{$ncAction}.php deve exigir nc_require_post() e nc_is_manager().\n");
         exit(1);
     }
 }
 foreach (['importar-csv','importar-revisar-form'] as $ncAction) {
-    if (!str_contains(file_get_contents($root . '/novocrm/acoes/' . $ncAction . '.php'), 'nc_is_manager(')) {
-        fwrite(STDERR, "novocrm/acoes/{$ncAction}.php deve exigir nc_is_manager().\n");
+    if (!str_contains(file_get_contents($root . '/acoes/' . $ncAction . '.php'), 'nc_is_manager(')) {
+        fwrite(STDERR, "acoes/{$ncAction}.php deve exigir nc_is_manager().\n");
         exit(1);
     }
 }
-if (!str_contains(file_get_contents($root . '/novocrm/importar.php'), 'nc_is_manager(')) {
-    fwrite(STDERR, "novocrm/importar.php deve exigir nc_is_manager().\n");
+if (!str_contains(file_get_contents($root . '/importar.php'), 'nc_is_manager(')) {
+    fwrite(STDERR, "importar.php deve exigir nc_is_manager().\n");
     exit(1);
 }
 $ncImport = '';
 foreach (['_import.php', '_import_match.php', 'importar.php', 'partials/importar.php', 'acoes/importar-enviar.php', 'acoes/importar-mapear.php', 'acoes/importar-processar.php', 'acoes/importar-resolver.php', 'acoes/importar-acao.php'] as $ncFile) {
-    $ncImport .= file_get_contents($root . '/novocrm/' . $ncFile);
+    $ncImport .= file_get_contents($root . '/' . $ncFile);
 }
 foreach (['cnpja_lookup(', 'rd_sync_all(', 'rd_api_get(', 'rd_access_token(', 'rd_crm_access_token(', 'send_mail(', 'mail('] as $forbidden) {
     if (str_contains($ncImport, $forbidden)) {
@@ -406,13 +276,13 @@ foreach (['cnpja_lookup(', 'rd_sync_all(', 'rd_api_get(', 'rd_access_token(', 'r
         exit(1);
     }
 }
-$ncRunSrc = file_get_contents($root . '/novocrm/_import_run.php');
+$ncRunSrc = file_get_contents($root . '/_import_run.php');
 if (substr_count($ncRunSrc, 'cnpja_lookup(') !== 1 || !str_contains($ncRunSrc, 'function nc_import_cnpja_step')) {
     fwrite(STDERR, "cnpja_lookup() só pode ser chamado em nc_import_cnpja_step().\n");
     exit(1);
 }
 foreach (['LIMIT 1', ' LIKE '] as $forbidden) {
-    if (str_contains(file_get_contents($root . '/novocrm/_import_match.php'), $forbidden)) {
+    if (str_contains(file_get_contents($root . '/_import_match.php'), $forbidden)) {
         fwrite(STDERR, "O vínculo com a empresa não pode usar {$forbidden} (só regras determinísticas e únicas).\n");
         exit(1);
     }

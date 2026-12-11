@@ -25,8 +25,8 @@ set_error_handler(static function (int $no, string $msg, string $file, int $line
 
 $root = dirname(__DIR__);
 require $root . '/includes/functions.php';
-require $root . '/novocrm/_lib.php';
-require $root . '/novocrm/_import_run.php';
+require $root . '/_lib.php';
+require $root . '/_import_run.php';
 
 /** PDO de teste: traduz o SQL de MySQL usado pelo código (information_schema, NOW, <=>, DATE_FORMAT, FOR UPDATE). */
 final class FakePdo extends PDO
