@@ -11,7 +11,11 @@ $isManager = nc_is_manager($user);
 $selfId = (int)$user['id'];
 
 $month = valid_month($_GET['mes'] ?? null);
-$aba = ($_GET['aba'] ?? 'reps') === 'extrato' ? 'extrato' : 'reps';
+$aba = (string)($_GET['aba'] ?? 'reps');
+$aba = in_array($aba, ['extrato', 'apuracao', 'politicas'], true) ? $aba : 'reps';
+if ($aba === 'politicas' && !$isManager) {
+    $aba = 'reps';
+}
 $personFilter = $isManager ? (int)($_GET['pessoa'] ?? 0) : $selfId;
 [$year, $mon] = array_map('intval', explode('-', $month));
 $isCurrent = $month === current_month();
@@ -107,6 +111,12 @@ nc_page_header(
            href="<?= e(nc_query_url(['aba' => null])) ?>">Representantes <span class="nc-tab-count"><?= count($reps) ?></span></a>
         <a class="nc-tab<?= $aba === 'extrato' ? ' is-active' : '' ?>" role="tab" aria-selected="<?= $aba === 'extrato' ? 'true' : 'false' ?>"
            href="<?= e(nc_query_url(['aba' => 'extrato'])) ?>">Extrato de Comissões <span class="nc-tab-count"><?= count($statement) ?></span></a>
+        <a class="nc-tab<?= $aba === 'apuracao' ? ' is-active' : '' ?>" role="tab" aria-selected="<?= $aba === 'apuracao' ? 'true' : 'false' ?>"
+           href="<?= e(nc_query_url(['aba' => 'apuracao', 'pessoa' => null])) ?>">Apuração mensal</a>
+        <?php if ($isManager): ?>
+        <a class="nc-tab<?= $aba === 'politicas' ? ' is-active' : '' ?>" role="tab" aria-selected="<?= $aba === 'politicas' ? 'true' : 'false' ?>"
+           href="<?= e(nc_query_url(['aba' => 'politicas', 'pessoa' => null])) ?>">Políticas por pessoa <span class="nc-tab-count"><?= count($report['people']) ?></span></a>
+        <?php endif; ?>
     </div>
     <div class="nc-search-field-inline">
         <?= nc_icon('search', 18) ?>
@@ -179,7 +189,7 @@ nc_page_header(
         <p class="nc-empty-filter nc-muted" data-nc-filter-empty hidden>Nenhum representante encontrado para a busca.</p>
     <?php endif; ?>
 
-<?php else: ?>
+<?php elseif ($aba === 'extrato'): ?>
     <div class="nc-toolbar">
         <?php if ($isManager): ?>
             <form method="get" class="nc-inline-field">
@@ -304,6 +314,164 @@ nc_page_header(
         </div>
         <p class="nc-help">Pedidos faturados no mês pela data de faturamento. O quadro mostra o cálculo em aberto, mesmo em mês já fechado.</p>
     </details>
+<?php elseif ($aba === 'apuracao'):
+    $hasOcc = nc_table_exists($pdo, 'commission_occurrences');
+    $occ = nc_occurrences($pdo, $month);
+    $apuPeople = array_values(array_filter($report['people'], static function ($p) use ($report, $isManager, $selfId) {
+        $pol = $report['policies'][(int)$p['id']];
+        return (int)$p['active'] === 1 && $pol['active_operation'] && in_array($pol['policy_key'], NC_OCCURRENCE_POLICIES, true)
+            && ($isManager || (int)$p['id'] === $selfId);
+    }));
+    $canEditOcc = $isManager && $hasOcc; ?>
+    <section class="nc-card nc-section" aria-labelledby="h-apu">
+        <h2 class="nc-card-title" id="h-apu">Apuração mensal · <?= e(nc_month_label($month)) ?> (somente ocorrências operacionais)</h2>
+        <p class="nc-muted">
+            A diretoria lança aqui apenas as desconformidades documentais (relatórios, pipeline, reuniões, assiduidade).
+            Cada ocorrência reduz a bonificação em <?= NC_OCCURRENCE_PCT ?>%, limitada a 100%. Vale para Vendedor IR, Vendedor Externo e Suporte IR ativos na operação.
+        </p>
+        <?php if (!$hasOcc): ?>
+            <div class="nc-alert nc-alert-warning" role="status">
+                A tabela de ocorrências ainda não existe.
+                <?php if ($isAdmin): ?><a href="<?= e(nc_url('migrations/run.php')) ?>">Aplicar a migração 012</a>.<?php else: ?>Peça ao administrador para aplicar as migrações.<?php endif; ?>
+            </div>
+        <?php endif; ?>
+        <?php if (!$apuPeople): ?>
+            <?php nc_empty('Ninguém sujeito a ocorrências', 'Aparecem aqui as pessoas ativas na operação com política Vendedor IR, Vendedor Externo ou Suporte IR. Ajuste na aba Políticas por pessoa.'); ?>
+        <?php else: ?>
+            <div class="nc-table-wrap nc-flat">
+                <table class="nc-table">
+                    <thead><tr><th>Pessoa</th><th class="is-num">Redução na bonificação</th><th>Ocorrências operacionais (−<?= NC_OCCURRENCE_PCT ?>% cada)</th></tr></thead>
+                    <tbody>
+                    <?php foreach ($apuPeople as $p):
+                        $id = (int)$p['id'];
+                        $o = $occ[$id] ?? ['occurrences' => 0, 'notes' => ''];
+                        $red = nc_occurrence_reduction($o['occurrences']); ?>
+                        <tr data-nc-filter-item data-nc-filter-text="<?= e(strtolower((string)$p['name'])) ?>">
+                            <td><strong><?= e((string)$p['name']) ?></strong><br><small class="nc-muted"><?= e(nc_policy_caption($report, $id)) ?></small></td>
+                            <td class="is-num"><?= $red > 0 ? nc_badge('−' . $red . '%', $red >= 100 ? 'danger' : 'warning') : '<span class="nc-muted">—</span>' ?></td>
+                            <td>
+                                <?php if ($canEditOcc): ?>
+                                    <form class="nc-inline-fields" method="post" hx-post="<?= e(nc_url('acoes/equipe-ocorrencias.php')) ?>" hx-swap="none" hx-disabled-elt="find button">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="user_id" value="<?= $id ?>">
+                                        <input type="hidden" name="mes" value="<?= e($month) ?>">
+                                        <label class="nc-sr-only" for="oc-<?= $id ?>">Ocorrências de <?= e((string)$p['name']) ?></label>
+                                        <input class="nc-input nc-auto" id="oc-<?= $id ?>" type="number" name="occurrences" min="0" max="20" step="1" inputmode="numeric"
+                                               value="<?= $o['occurrences'] > 0 ? $o['occurrences'] : '' ?>" placeholder="0" style="max-width:6rem">
+                                        <label class="nc-sr-only" for="on-<?= $id ?>">Observação</label>
+                                        <input class="nc-input" id="on-<?= $id ?>" name="notes" maxlength="500" value="<?= e($o['notes']) ?>" placeholder="Observação (opcional)">
+                                        <button class="nc-btn nc-btn-secondary" type="submit">Salvar</button>
+                                    </form>
+                                <?php else: ?>
+                                    <?= (int)$o['occurrences'] ?> ocorrência(s)<?= $o['notes'] !== '' ? '<br><small class="nc-muted">' . e($o['notes']) . '</small>' : '' ?>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+            <p class="nc-empty-filter nc-muted" data-nc-filter-empty hidden>Ninguém encontrado para a busca.</p>
+        <?php endif; ?>
+        <p class="nc-help">O CRM online ainda não calcula a bonificação (escala pela meta e KPIs automáticos): a redução fica registrada aqui e entra na apuração feita pela diretoria.</p>
+    </section>
+
+<?php elseif ($aba === 'politicas'):
+    $names = [];
+    foreach ($report['people'] as $p) {
+        $names[(int)$p['id']] = (string)$p['name'];
+    }
+    $withPolicy = count(array_filter($report['policies'], static fn($pol) => $pol['policy_key'] !== 'sem_politica'));
+    $fmtParam = static function (string $label, $value): string {
+        $v = (float)$value;
+        if (str_contains($label, 'R$')) {
+            return money($v);
+        }
+        $txt = rtrim(rtrim(number_format($v, 2, ',', '.'), '0'), ',');
+        return str_contains($label, '%') ? $txt . '%' : $txt;
+    }; ?>
+    <?php if ($isAdmin): ?>
+        <details class="nc-details nc-details-neutral"<?= $withPolicy === 0 ? ' open' : '' ?>>
+            <summary>Importar equipe do modelo local (DNB_CRM_Teste_Local.html)</summary>
+            <p class="nc-help">
+                Traz as pessoas, as políticas com os parâmetros, os vínculos de suporte e orientação e as ocorrências da apuração.
+                Envie o arquivo <code>equipe_modelo_local.json</code> ou, para levar o que foi editado no navegador, abra o HTML,
+                pressione F12 › Console, rode o comando abaixo e cole o resultado no campo.
+            </p>
+            <pre class="nc-code"><code>copy(JSON.stringify({config: JSON.parse(localStorage.getItem('dnb:dnb-crm-config')), apuracao: JSON.parse(localStorage.getItem('dnb:dnb-crm-apuracao') || '{}')}))</code></pre>
+            <form class="nc-form" method="post" hx-post="<?= e(nc_url('acoes/equipe-importar.php')) ?>" hx-encoding="multipart/form-data"
+                  hx-target="#eq-import-result" hx-swap="innerHTML" hx-disabled-elt="find button[type=submit]">
+                <?= csrf_field() ?>
+                <input type="hidden" name="step" value="preview">
+                <div class="nc-field">
+                    <label for="eq-imp-file">Arquivo JSON</label>
+                    <input class="nc-input" id="eq-imp-file" type="file" name="arquivo" accept=".json,application/json">
+                </div>
+                <div class="nc-field">
+                    <label for="eq-imp-json">Ou cole o JSON</label>
+                    <textarea class="nc-input" id="eq-imp-json" name="json" rows="4" spellcheck="false" placeholder='{"config":{"vendedores":[...]},"apuracao":{}}'></textarea>
+                </div>
+                <div class="nc-form-actions">
+                    <button type="submit" class="nc-btn nc-btn-secondary">Pré-visualizar</button>
+                </div>
+            </form>
+            <div id="eq-import-result" aria-live="polite"></div>
+        </details>
+    <?php endif; ?>
+
+    <div class="nc-table-wrap">
+        <table class="nc-table">
+            <thead><tr>
+                <th>Pessoa</th><th>Operação</th><th>Política</th><th>Parâmetros</th><th>Vínculos</th>
+                <th class="is-num">Meta de propostas derivada</th><th><span class="nc-sr-only">Ação</span></th>
+            </tr></thead>
+            <tbody>
+            <?php foreach ($report['people'] as $p):
+                $id = (int)$p['id'];
+                $pol = $report['policies'][$id];
+                $def = $report['definitions'][$pol['policy_key']] ?? $report['definitions']['sem_politica'];
+                $labels = commission_policy_field_labels((string)$pol['policy_key']);
+                $links = [];
+                if ($pol['operation_role'] === 'suporte') {
+                    $sup = array_filter([$names[$pol['linked_user_id'] ?? 0] ?? null, $names[$pol['linked_user_id2'] ?? 0] ?? null]);
+                    $links[] = $sup ? 'Suporte de ' . implode(' e ', $sup) : 'Suporte sem vínculo (vendas próprias)';
+                }
+                if (!empty($pol['mentor_user_id']) && isset($names[$pol['mentor_user_id']])) {
+                    $links[] = 'Orientado por ' . $names[$pol['mentor_user_id']];
+                }
+                if ($pol['hired_month'] !== '') {
+                    $links[] = 'Contratação ' . nc_month_label($pol['hired_month']);
+                }
+                $proposal = nc_proposal_target($pol);
+                $editUrl = nc_url('acoes/representante-form.php?id=' . $id . '&mes=' . $month); ?>
+                <tr data-nc-filter-item data-nc-filter-text="<?= e(strtolower((string)$p['name'] . ' ' . (string)$p['email'])) ?>"<?= (int)$p['active'] === 1 ? '' : ' class="is-inactive"' ?>>
+                    <td><strong><?= e((string)$p['name']) ?></strong><br><small class="nc-muted"><?= e((string)$p['email']) ?><?= (int)$p['active'] === 1 ? '' : ' · login inativo' ?></small></td>
+                    <td><?= nc_badge($pol['active_operation'] ? 'Ativo na operação' : 'Fora da operação', $pol['active_operation'] ? 'success' : 'neutral') ?></td>
+                    <td><?= e((string)$def['label']) ?><br><small class="nc-muted"><?= e((string)$pol['operation_role']) ?></small></td>
+                    <td><small>
+                        <?php if ($pol['policy_key'] === 'sem_politica'): ?>—<?php else:
+                            $parts = [];
+                            foreach ($labels as $k => $label) {
+                                if (array_key_exists($k, $pol['params'])) {
+                                    $parts[] = $label . ': ' . $fmtParam($label, $pol['params'][$k]);
+                                }
+                            }
+                            echo e(implode(' · ', $parts));
+                        endif; ?>
+                    </small></td>
+                    <td><small><?= e(implode(' · ', $links) ?: '—') ?></small></td>
+                    <td class="is-num"><?= $proposal > 0 ? e(money($proposal)) . '<small class="nc-muted">/mês</small>' : '—' ?></td>
+                    <td class="is-actions">
+                        <button type="button" class="nc-icon-btn" hx-get="<?= e($editUrl) ?>" hx-target="#nc-drawer-body" hx-swap="innerHTML"
+                                aria-label="Editar política de <?= e((string)$p['name']) ?>" title="Editar política"><?= nc_icon('pencil', 18) ?></button>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+    <p class="nc-empty-filter nc-muted" data-nc-filter-empty hidden>Ninguém encontrado para a busca.</p>
+    <p class="nc-help">Alterar parâmetros muda o cálculo do mês corrente e seguintes. Registre alterações formais com aditivo à política.</p>
 <?php endif; ?>
 </div>
 <?php

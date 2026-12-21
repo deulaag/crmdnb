@@ -784,3 +784,7 @@ td.is-actions { text-align: right; }
 .nc-logo-preview { display: grid; place-items: center; min-height: 90px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; }
 .nc-logo-preview.is-dark { background: #003060; }
 .nc-logo-preview img { max-width: 100%; max-height: 70px; object-fit: contain; }
+
+/* Equipe: importação do modelo local e políticas por pessoa */
+.nc-code { margin: 8px 0 12px; padding: 10px 12px; background: var(--surface-2); overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); font: .8rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+.nc-table tr.is-inactive td { opacity: .65; }

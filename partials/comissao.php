@@ -304,3 +304,71 @@ function nc_policy_caption(array $report, int $userId): string
     }
     return $label;
 }
+
+/** Políticas cujas ocorrências operacionais reduzem a bonificação (mesma lista do modelo local). */
+const NC_OCCURRENCE_POLICIES = ['vendedor_ir', 'suporte_ir', 'vendedor_externo'];
+
+/** Redução por ocorrência operacional, em pontos percentuais da bonificação. */
+const NC_OCCURRENCE_PCT = 5;
+
+/**
+ * Ocorrências operacionais do mês por pessoa: [user_id => ['occurrences' => int, 'notes' => string]].
+ * Sem a tabela (migração 012 pendente) devolve [].
+ */
+function nc_occurrences(PDO $pdo, string $month): array
+{
+    if (!nc_table_exists($pdo, 'commission_occurrences')) {
+        return [];
+    }
+    $q = $pdo->prepare('SELECT user_id,occurrences,notes FROM commission_occurrences WHERE reference_month=?');
+    $q->execute([$month]);
+    $out = [];
+    foreach ($q->fetchAll() as $r) {
+        $out[(int)$r['user_id']] = ['occurrences' => (int)$r['occurrences'], 'notes' => (string)($r['notes'] ?? '')];
+    }
+    return $out;
+}
+
+/** Redução da bonificação por ocorrências: 5% cada, limitada a 100%. */
+function nc_occurrence_reduction(int $occurrences): int
+{
+    return min(100, max(0, $occurrences) * NC_OCCURRENCE_PCT);
+}
+
+/**
+ * Meta de propostas derivada (R$/mês): o volume de propostas que, às taxas de conversão da política,
+ * produz a meta de faturamento. Mesma fórmula do modelo local (pv).
+ */
+function nc_proposal_target(array $policy): float
+{
+    $p = $policy['params'] ?? [];
+    $n = static fn(string $k): float => (float)($p[$k] ?? 0);
+    $key = (string)($policy['policy_key'] ?? 'sem_politica');
+
+    if ($key === 'consultor_senior') {
+        return round($n('metaPropostasMes'));
+    }
+    $total = 0.0;
+    if ($key === 'representante') {
+        if ($n('metaCompressores') > 0 && $n('convEquip') > 0) {
+            $total += $n('metaCompressores') / ($n('convEquip') / 100);
+        }
+        if ($n('metaAcessorios') > 0 && $n('convIR') > 0) {
+            $total += $n('metaAcessorios') / ($n('convIR') / 100);
+        }
+        return round($total);
+    }
+    if ($key === 'interno') {
+        if ($n('metaRevenda') > 0 && $n('convDemais') > 0) {
+            $total += $n('metaRevenda') / ($n('convDemais') / 100);
+        }
+        return round($total);
+    }
+    if ($n('metaRevenda') > 0 && $n('convIR') > 0) {
+        $total += $n('metaRevenda') / ($n('convIR') / 100);
+    }
+    if ($n('metaAgenciadas') > 0 && $n('convEquip') > 0) {
+        $total += $n('metaAgenciadas') / ($n('convEquip') / 100);
+    }
+    return round($total);
+}

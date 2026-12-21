@@ -210,7 +210,7 @@ function nc_cfg_policies_and_lines(PDO $pdo): void
     $lines = $pdo->query('SELECT pl.*,f.label funnel_label FROM product_lines pl JOIN funnels f ON f.funnel_key=pl.funnel_key ORDER BY pl.sort_order')->fetchAll(); ?>
     <section class="nc-card nc-section" id="politicas-pessoa">
         <h2 class="nc-card-title">Políticas de comissão por pessoa</h2>
-        <p class="nc-muted">Alterar parâmetros afeta os cálculos do mês corrente e seguintes.</p>
+        <p class="nc-muted">Alterar parâmetros afeta os cálculos do mês corrente e seguintes. A visão completa, com a apuração mensal e a importação da equipe do modelo local, fica em <a href="<?= e(nc_url('equipe.php?aba=politicas')) ?>">Equipe &amp; Comissões › Políticas por pessoa</a>.</p>
         <div class="nc-table-wrap nc-flat">
             <table class="nc-table">
                 <thead><tr><th>Pessoa</th><th>Função</th><th>Política</th><th>Operação</th><th class="is-actions">Ações</th></tr></thead>
